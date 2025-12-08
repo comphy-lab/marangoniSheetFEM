@@ -1,1 +1,1 @@
-# marangoniSheetFEM
+# Marangoni driven breakup of sheets
