@@ -12,6 +12,7 @@ class SheetBreakingPlotter(MatplotlibPlotter):
         self.set_view(0,0,5,1.6)
         cb_v=self.add_colorbar("c",cmap="hot_r",position="top left",vmax=1, vmin=0)
         cb_v.invisible=True
+        cb_v.Ndisc=256
         self.add_plot("domain/c",colorbar=cb_v)
         self.add_plot("domain/top",linecolor="black",linewidths=5)
         streamlines=self.add_plot("domain/velocity",mode="streamlines")
