@@ -41,7 +41,7 @@ class SheetBreakingProblem(Problem):
         self.minimum_output=None
 
     def define_problem(self):
-        mesh=RectangularQuadMesh(N=[160,8],size=[self.L0,1])
+        mesh=RectangularQuadMesh(N=[320,16],size=[self.L0,1])
         mesh.remesher=Remesher2d(mesh)
         self.add_mesh(mesh)
         self.mesh_mode="tris"
@@ -85,5 +85,5 @@ if __name__=="__main__":
         #   problem.plotter=[SheetBreakingPlotter(fileext="png"),SheetBreakingMeshPlotter(fileext="png", filetrunk="meshplot_{:05d}")]
           problem.plotter=[SheetBreakingPlotter(fileext="png")]
         #   problem.plotter[0].crash_on_invalid_triangulation=False
-        #   problem.run(200,outstep=True,temporal_error=1,maxstep=1)	
-          problem.run(200,outstep=True,maxstep=1)
+           problem.run(200,outstep=True,temporal_error=1,maxstep=2)	
+        #  problem.run(200,outstep=True,maxstep=1)
