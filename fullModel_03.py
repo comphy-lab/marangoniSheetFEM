@@ -70,9 +70,9 @@ class SheetBreakingProblem(Problem):
         sigma=maximum(1-self.Ma*var("c"), 0.001)
         eqs+=NavierStokesFreeSurface(surface_tension=sigma)@"top"
         eqs+=ProjectExpression(proj_n=var("normal"),field_type="vector")@"top"
-        eqs+=LocalExpressions(CapillaryStress = sigma*div(var("proj_n")))@"top"
+        eqs+=LocalExpressions(CapillaryStress=sigma*div(var("proj_n")))@"top"
         t=vector(-var("normal_y"),var("normal_x"))
-        eqs+=LocalExpressions(MarangoniStress = dot(grad(sigma),t))@"top"
+        eqs+=LocalExpressions(MarangoniStress=dot(grad(sigma),t))@"top"
         eqs+=TextFileOutput()@"top"
         X,Y=var(["lagrangian_x","lagrangian_y"])
         eqs+=InitialCondition(mesh_y=Y*(1)) 
