@@ -69,6 +69,11 @@ class SheetBreakingProblem(Problem):
         eqs+=DirichletBC(velocity_x=0,mesh_x=self.L0)@"right"
         sigma=maximum(1-self.Ma*var("c"), 0.001)
         eqs+=NavierStokesFreeSurface(surface_tension=sigma)@"top"
+        eqs+=ProjectExpression(proj_n=var("normal"),field_type="vector")@"top"
+        eqs+=LocalExpressions(CapillaryStress=sigma*div(var("proj_n")))@"top"
+        t=vector(-var("normal_y"),var("normal_x"))
+        eqs+=LocalExpressions(MarangoniStress=dot(grad(sigma),t))@"top"
+        eqs+=TextFileOutput()@"top"
         X,Y=var(["lagrangian_x","lagrangian_y"])
         eqs+=InitialCondition(mesh_y=Y*(1)) 
         self.add_equations(eqs@"domain")
@@ -86,5 +91,5 @@ if __name__=="__main__":
         #   problem.plotter=[SheetBreakingPlotter(fileext="png"),SheetBreakingMeshPlotter(fileext="png", filetrunk="meshplot_{:05d}")]
           problem.plotter=[SheetBreakingPlotter(fileext="png")]
         #   problem.plotter[0].crash_on_invalid_triangulation=False
-           problem.run(200,outstep=True,temporal_error=1,maxstep=2)	
+          problem.run(200,outstep=True,temporal_error=1,maxstep=2)	
         #  problem.run(200,outstep=True,maxstep=1)
