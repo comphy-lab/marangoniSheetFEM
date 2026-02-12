@@ -84,6 +84,12 @@ class SheetBreakingProblem(Problem):
             
         min_z,min_h=self.get_mesh("domain/top").evaluate_minimum("min_r",return_x=True)[1]
         self.minimum_output.add_row(self.get_current_time(),min_h)
+        
+        if float(min_h) < 0.01:
+            super().output(stage, quiet)
+            self.abort_current_run()
+            return 
+        
         return super().output(stage, quiet)
 
 if __name__=="__main__":
