@@ -109,12 +109,12 @@ class SheetMeshAxi(GmshTemplate):
 class SheetBreakingProblem(Problem):
     def __init__(self):
         super().__init__()
-        self.Oh = 0.1
-        self.Ma = float(sys.argv[1])
-        self.rh = float(sys.argv[2])
-        self.Pe = 1e6
+        self.Oh = float(sys.argv[1])
+        self.Ma = float(sys.argv[2])
+        self.Pe = float(sys.argv[3])
+        self.rh = float(sys.argv[4])
         self.D = 1 / self.Pe
-        self.L0 = 15
+        self.L0 = 75
         self.H0 = 1.0
         self.max_size = self.L0 / 320
         self.minimum_output = None
@@ -196,4 +196,4 @@ if __name__ == "__main__":
 
         problem += MeshFileOutput() @ "domain"
         problem.initialise()
-        problem.thickness_dependent_run(epsilon=1e-5, dt_factor=2.0, maxstep=2.0, t_max=200)
+        problem.thickness_dependent_run(epsilon=1e-5, dt_factor=2.0, maxstep=2.0, t_max=500)
