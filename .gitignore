@@ -1,0 +1,9 @@
+# Local environments and caches
+.venv*/
+__pycache__/
+*.pyc
+
+# Default pyoomph output folders when a driver is run from the repository root
+/fullModel/
+/fullModel_02/
+/fullModel_03/
