@@ -35,8 +35,10 @@ import math
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
+from contextlib import ExitStack
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASE_SCHEMA = "marangoni-sheet-case-v1"
@@ -65,11 +67,24 @@ class CaseError(ValueError):
     pass
 
 
-def load_case(path: str) -> dict:
-    with open(path, encoding="utf-8") as fh:
-        case = json.load(fh)
+class RunTerminated(SystemExit):
+    def __init__(self, signum):
+        super().__init__(128 + signum)
+        self.signal_name = signal.Signals(signum).name
+
+
+def terminate_run(signum, frame):
+    # Unwind subprocess.run so it stops and reaps the driver before we record the exit.
+    raise RunTerminated(signum)
+
+
+def load_case(path: str) -> tuple[dict, str]:
+    """Validate and hash a single read of the case file."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    case = json.loads(raw.decode("utf-8"))
     validate_case(case)
-    return case
+    return case, hashlib.sha256(raw).hexdigest()
 
 
 def validate_case(case: dict) -> None:
@@ -165,21 +180,31 @@ def prepare_run_dir(run_dir: str) -> str:
 
 
 def write_exclusive_json(path: str, data: dict) -> None:
-    with open(path, "x", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-        fh.write("\n")
+    payload = json.dumps(data, indent=2) + "\n"
+    created = None
+    try:
+        with open(path, "x", encoding="utf-8") as fh:
+            created = os.fstat(fh.fileno())
+            fh.write(payload)
+    except BaseException as exc:
+        try:
+            if created is not None and os.path.samestat(created, os.lstat(path)):
+                os.unlink(path)
+        except OSError as cleanup:
+            exc.add_note(f"Could not remove incomplete {path}: {cleanup}")
+        raise
 
 
 def now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat()
 
 
-def build_manifest(case_path: str, case: dict, mode: dict, argv: list[str]) -> dict:
+def build_manifest(case_path: str, case: dict, case_sha256: str, mode: dict, argv: list[str]) -> dict:
     driver_path = os.path.join(REPO, case["driver"])
     return {
         "schema": MANIFEST_SCHEMA,
         "created_utc": now(),
-        "case": {"path": os.path.abspath(case_path), "sha256": sha256(case_path), "content": case},
+        "case": {"path": os.path.abspath(case_path), "sha256": case_sha256, "content": case},
         "driver": {"path": case["driver"], "sha256": sha256(driver_path), "argv": argv},
         "runner": {"path": os.path.relpath(os.path.abspath(__file__), REPO),
                    "sha256": sha256(os.path.abspath(__file__))},
@@ -228,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        case = load_case(args.case)
+        case, case_sha256 = load_case(args.case)
         if args.smoke:
             if case["driver"] != SMOKE_DRIVER:
                 raise CaseError(f"--smoke supports {SMOKE_DRIVER} only")
@@ -252,20 +277,30 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     write_exclusive_json(os.path.join(run_dir, "run-manifest.json"),
-                         build_manifest(args.case, case, mode, driver_argv(case)))
+                         build_manifest(args.case, case, case_sha256, mode, driver_argv(case)))
     started = now()
-    if args.smoke:
+    completion = os.path.join(run_dir, "run-complete.json")
+    try:
+        with ExitStack() as restore:
+            for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+                if sig is not None and signal.getsignal(sig) == signal.SIG_DFL:
+                    previous = signal.signal(sig, terminate_run)
+                    restore.callback(signal.signal, sig, previous)
+            if args.smoke:
+                result = run_smoke(run_dir, case, args.smoke_t_max, args.smoke_maxstep)
+            else:
+                result = run_production(run_dir, case)
+    except BaseException as exc:
+        failure = {"started_utc": started, "finished_utc": now(),
+                   "returncode": None, "exception": repr(exc)}
+        if isinstance(exc, RunTerminated):
+            failure["signal"] = exc.signal_name
         try:
-            result = run_smoke(run_dir, case, args.smoke_t_max, args.smoke_maxstep)
-        except Exception as exc:  # record, then re-raise
-            write_exclusive_json(os.path.join(run_dir, "run-complete.json"),
-                                 {"started_utc": started, "finished_utc": now(),
-                                  "returncode": None, "exception": repr(exc)})
-            raise
-    else:
-        result = run_production(run_dir, case)
-    write_exclusive_json(os.path.join(run_dir, "run-complete.json"),
-                         {"started_utc": started, "finished_utc": now(), **result})
+            write_exclusive_json(completion, failure)
+        except BaseException as write_error:
+            exc.add_note(f"Could not write {completion}: {write_error!r}")
+        raise
+    write_exclusive_json(completion, {"started_utc": started, "finished_utc": now(), **result})
     print(f"run directory: {run_dir}")
     return 0 if result["returncode"] == 0 else 1
 

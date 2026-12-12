@@ -19,9 +19,12 @@ Only the Python standard library is used, so the checks run without pyoomph.
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import math
 import os
 import re
+import sys
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -140,7 +143,8 @@ def build_time_table(top_dir: str, pvd_path: str | None = None) -> list[TimeRow]
     ``pvd_mismatch`` header and PVD times disagree (the header time is kept);
     ``pvd_missing_index`` a PVD file was given but lacks this index;
     ``duplicate_time`` same time as the previous index;
-    ``time_decreasing`` earlier than the previous available time.
+    ``time_decreasing`` earlier than the previous available time or, for
+    snapshots, earlier than the previous saved snapshot.
     """
     snaps = list_snapshots(top_dir)
     pvd = read_pvd_times(pvd_path) if pvd_path else {}
@@ -153,6 +157,7 @@ def build_time_table(top_dir: str, pvd_path: str | None = None) -> list[TimeRow]
         expected = index + 1
     rows: list[TimeRow] = []
     prev_t: float | None = None
+    prev_snapshot_t: float | None = None
     for idx in indices:
         path = snaps.get(idx)
         header_t = None
@@ -170,13 +175,16 @@ def build_time_table(top_dir: str, pvd_path: str | None = None) -> list[TimeRow]
             row.status.append("time_from_pvd")
         if row.time is None:
             row.status.append("time_unavailable")
-        elif prev_t is not None:
-            if times_equal(row.time, prev_t):
+        else:
+            if prev_t is not None and times_equal(row.time, prev_t):
                 row.status.append("duplicate_time")
-            elif row.time < prev_t:
+            # A PVD-only row can mask a decrease between two saved snapshots.
+            previous = (prev_t, prev_snapshot_t) if path is not None else (prev_t,)
+            if any(t is not None and row.time < t and not times_equal(row.time, t) for t in previous):
                 row.status.append("time_decreasing")
-        if row.time is not None:
             prev_t = row.time
+            if path is not None:
+                prev_snapshot_t = row.time
         rows.append(row)
     return rows
 
@@ -223,6 +231,35 @@ def load_snapshot(path):
     return data
 
 
+def _publish_plots(staging: Path, target: Path) -> None:
+    """Atomically publish a directory without replacing even an empty target."""
+    if os.name == "nt":
+        os.rename(staging, target)  # Windows refuses an existing destination.
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(staging), os.fsencode(target)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename = libc.renamex_np
+        rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        result = rename(src, dst, 0x04)  # RENAME_EXCL
+    elif sys.platform == "linux" and hasattr(libc, "renameat2"):
+        rename = libc.renameat2
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
+                           ctypes.c_uint)
+        at_fdcwd = -100
+        result = rename(at_fdcwd, src, at_fdcwd, dst, 1)  # RENAME_NOREPLACE
+    else:
+        raise RecordError("atomic no-replace directory rename is unavailable")
+    if result != 0:
+        code = ctypes.get_errno()
+        if code in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+            raise RecordError(f"{target.parent}: filesystem or kernel lacks atomic no-replace "
+                              "rename support; copy the run to a supported filesystem")
+        if code in (errno.EEXIST, errno.ENOTEMPTY):
+            raise FileExistsError(code, os.strerror(code), os.fspath(target))
+        raise OSError(code, os.strerror(code), os.fspath(target))
+
+
 @contextmanager
 def plot_output(directory):
     """Expose a complete set of plots only after every snapshot renders."""
@@ -230,9 +267,13 @@ def plot_output(directory):
     if os.path.lexists(target):
         raise RecordError(f"{target} exists; refusing to overwrite earlier output")
     with TemporaryDirectory(dir=target.parent, prefix=f".{target.name}-") as tmp:
+        # Probe the destination filesystem before rendering a potentially long run.
+        probe = Path(tmp) / "probe"
+        probe.mkdir()
         staging = Path(tmp) / "plots"
-        staging.mkdir()
+        _publish_plots(probe, staging)
         yield staging
-        if os.path.lexists(target):
-            raise RecordError(f"{target} exists; refusing to overwrite earlier output")
-        staging.rename(target)
+        try:
+            _publish_plots(staging, target)
+        except FileExistsError as exc:
+            raise RecordError(f"{target} exists; refusing to overwrite earlier output") from exc

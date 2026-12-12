@@ -1,5 +1,6 @@
 """Synthetic checks of snapshot-time recovery and record validation."""
 
+import errno
 import importlib.util
 import math
 import os
@@ -8,9 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from run_records import (RecordError, build_time_table, list_snapshots, parse_snapshot_header,
-                         require_fields, resolve_snapshot_times, times_equal)
+                         plot_output, require_fields, resolve_snapshot_times, times_equal)
 
 FIELDS = ["coordinate_x", "coordinate_y", "velocity_x", "velocity_y", "c", "pressure",
           "proj_n_x", "proj_n_y", "normal_x", "normal_y", "CapillaryStress", "MarangoniStress"]
@@ -161,6 +163,52 @@ class ResolverTests(TempRun):
         write_snapshot(self.top, 0, 1.0)
         write_snapshot(self.top, 2, 3.0)
         self.assertEqual([(i, t) for i, _, t in resolve_snapshot_times(self.top)], [(0, 1.0), (2, 3.0)])
+
+    def test_pvd_only_row_cannot_hide_backwards_time(self):
+        write_snapshot(self.top, 0, 2.0)
+        write_snapshot(self.top, 2, 1.5)
+        pvd = os.path.join(self.run, "domain.pvd")
+        write_pvd(pvd, [(0, 2.0), (1, 1.0), (2, 1.5)])
+        self.assertIn("time_decreasing", build_time_table(self.top, pvd)[2].status)
+        with self.assertRaisesRegex(RecordError, "index 2: time_decreasing"):
+            resolve_snapshot_times(self.top, pvd)
+
+    def test_publishes_complete_directory(self):
+        target = os.path.join(self.top, "ur")
+        with plot_output(target) as staging:
+            (staging / "table.txt").write_text("complete")
+            self.assertFalse(os.path.lexists(target))
+        self.assertEqual(os.listdir(self.top), ["ur"])
+        with open(os.path.join(target, "table.txt")) as fh:
+            self.assertEqual(fh.read(), "complete")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX rename flags")
+    def test_unsupported_exclusive_rename_stops_before_rendering(self):
+        for system, code in (("linux", errno.EINVAL), ("darwin", errno.ENOTSUP),
+                             ("linux", errno.ENOSYS)):
+            with self.subTest(system=system, code=code), \
+                    mock.patch("run_records.sys.platform", system), \
+                    mock.patch("run_records.ctypes.CDLL") as libc, \
+                    mock.patch("run_records.ctypes.get_errno", return_value=code):
+                libc.return_value.renameat2.return_value = -1
+                libc.return_value.renamex_np.return_value = -1
+                with self.assertRaisesRegex(RecordError, "filesystem.*no-replace"):
+                    with plot_output(os.path.join(self.top, "ur")):
+                        self.fail("rendering must not start on an unsupported filesystem")
+                self.assertEqual(os.listdir(self.top), [])
+
+    def test_publication_preserves_racing_empty_directory(self):
+        target = os.path.join(self.top, "ur")
+        # Simulate an existence check made before the other writer's mkdir.
+        with mock.patch("os.path.lexists", return_value=False):
+            with self.assertRaisesRegex(RecordError, "refusing to overwrite"):
+                with plot_output(target) as staging:
+                    (staging / "table.txt").write_text("complete")
+                    os.mkdir(target)
+                    inode = os.stat(target).st_ino
+        self.assertEqual(os.stat(target).st_ino, inode)
+        self.assertEqual(os.listdir(target), [])
+        self.assertEqual(os.listdir(self.top), ["ur"])
 
     def test_refuses_unavailable_contradictory_or_empty(self):
         write_snapshot(self.top, 0, 1.0)
