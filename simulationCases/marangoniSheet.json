@@ -1,0 +1,7 @@
+{
+  "schema": "marangoni-sheet-case-v1",
+  "case_id": "fullModel_03-example",
+  "driver": "fullModel_03.py",
+  "parameters": {"Oh": 0.1, "Ma": 0.2, "Pe": 10000, "rh": 0.5},
+  "note": "Example input for checking the workflow; not a record of any published run."
+}
