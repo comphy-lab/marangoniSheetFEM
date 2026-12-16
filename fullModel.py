@@ -66,7 +66,7 @@ class SheetBreakingProblem(Problem):
         eqs+=RemeshMeshSize()@"top/right"
         eqs+=RemeshMeshSize()@"bottom/right"
         eqs+=MeshFileOutput() 
-        #eqs+=AxisymmetryBC()@"left"
+        eqs+=AxisymmetryBC()@"left"
         eqs+=ExtremumObservables(min_r=var("mesh_y"))@"top"
 
         eqs+=NeumannBC(velocity_y=0)@"bottom" # symmetry at the bottom
