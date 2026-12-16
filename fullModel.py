@@ -51,7 +51,7 @@ class SheetBreakingProblem(Problem):
         mesh.remesher=Remesher2d(mesh)
         self.add_mesh(mesh)
         self.mesh_mode="tris"
-        #self.set_coordinate_system("axisymmetric") 
+        self.set_coordinate_system("axisymmetric") 
         eqs=AdvectionDiffusionEquations(fieldnames="c",wind=var("velocity"),diffusivity=self.D,space="C1")
         eqs+=NavierStokesEquations(mass_density=1,dynamic_viscosity=self.Oh) 
 
